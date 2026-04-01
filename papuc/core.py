@@ -246,11 +246,26 @@ class isoluminant_uniform_spline_colormap:
 
 		self.update_knots( a_knots = new_a_knots, b_knots = new_b_knots, verbose = verbose  )
 
-	def __call__(self, theta, z, scale_alpha = False, clip_values = True, verbose = True):
-
-
+	def __call__(self, theta, z, scale_alpha = False, clip_values = True, verbose = True, fade_to="black"):
 		z_ar = np.array(z)
 		theta_ar =  np.array(theta)
+
+		def _fade_background(shape_like_rgb):
+			# returns an array broadcastable to RGB
+			if isinstance(fade_to, str):
+				if fade_to.lower() == "white":
+					bg = 1.0
+				elif fade_to.lower() == "black":
+					bg = 0.0
+				else:
+					raise ValueError("fade_to must be 'black', 'white', or an RGB tuple.")
+				return np.full_like(shape_like_rgb, bg)
+			else:
+				# custom background RGB tuple/list/array
+				bg = np.array(fade_to, dtype=float)
+				if bg.shape != (3,):
+					raise ValueError("Custom fade_to must be length-3 RGB like (r,g,b).")
+				return np.broadcast_to(bg, shape_like_rgb.shape)
 
 		dims = len(z_ar.shape)
 
@@ -283,11 +298,15 @@ class isoluminant_uniform_spline_colormap:
 			lab_image[..., 0] = self.L_max
 			lab_image[..., 1] = self.a_func_of_theta(theta_ar)
 			lab_image[..., 2] = self.b_func_of_theta(theta_ar)
-			if scale_alpha == False: # this is the normal form
-				for i in range(3):
-					lab_image[...,i] *= z_ar
-
-			sRGB1_image = cspace_convert(lab_image, self.color_space , "sRGB1")
+			
+			# Convert the full-strength color (magnitude=1) to sRGB
+			sRGB_full = cspace_convert(lab_image, self.color_space, "sRGB1")	
+			if not scale_alpha:
+				bg = _fade_background(np.array(sRGB_full))     # shape: (..., 3)
+				sRGB1_image = z_ar[..., None] * sRGB_full + (1.0 - z_ar[..., None]) * bg
+			else:
+				# existing behavior: fixed color, alpha encodes z
+				sRGB1_image = sRGB_full
 
 			if clip_values:
 				sRGB1_image_clipped = np.clip(sRGB1_image,0,1)
